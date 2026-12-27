@@ -53,3 +53,26 @@ test('invalid inputs fail before network access', async () => {
     await assert.rejects(compare(options));
   }
 });
+
+test('Coinbase uses seconds with a custom base, five-minute buckets and periods', async () => {
+  const step = 300_000;
+  const rows = Array.from({ length: 8 }, (_, i) => ({
+    start: String((end - i * step) / 1000), low: '2', high: '6', open: '5', close: i === 0 ? '6' : '3',
+  }));
+  nock('https://api.coinbase.com').get('/api/v3/brokerage/market/products/ETH-USD/candles')
+    .query({ granularity: 'FIVE_MINUTE', start: String((end - 7 * step) / 1000),
+      end: String(end / 1000), limit: '8' })
+    .reply(200, { candles: rows });
+  const result = await compare({
+    venues: ['coinbase'], interval: '5m', base: 'eth', vigorPeriod: 1, regressionPeriod: 2,
+  });
+  assert.equal(result.time, end - step);
+  assert.equal(result.results[0].inertia, -0.5);
+});
+
+test('public errors report status without dumping SDK request or response data', async () => {
+  nock('https://api.coinbase.com').get('/api/v3/brokerage/market/products/BTC-USD/candles')
+    .query(true).reply(429, { message: 'untrusted response text' });
+  const { results } = await compare({ venues: ['coinbase'] });
+  assert.equal(results[0].error, 'Public candle request failed (HTTP 429)');
+});
